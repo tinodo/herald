@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Herald.FeedController</AssemblyName>
+    <RootNamespace>Herald.FeedController</RootNamespace>
+    <AzureFunctionsVersion>v4</AzureFunctionsVersion>
+    <FunctionsWorkerRuntime>dotnet-isolated</FunctionsWorkerRuntime>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Azure.Functions.Worker" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.EventGrid" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" OutputItemType="Analyzer" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Sanitizer\Contracts\CanonicalEventJson.cs"
+             Link="Contracts\CanonicalEventJson.cs" />
+  </ItemGroup>
+</Project>

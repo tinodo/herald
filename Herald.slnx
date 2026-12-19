@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Archive/Archive.csproj" />
+  <Project Path="src/FeedController/FeedController.csproj" />
+  <Project Path="src/Sanitizer/Sanitizer.csproj" />
+  <Project Path="tests/build/Herald.Build.Tests/Herald.Build.Tests.csproj" />
+</Solution>
