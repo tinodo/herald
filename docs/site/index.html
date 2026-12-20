@@ -628,10 +628,31 @@ html[data-theme="dark"] {
             <p class="section-kicker">Operational visibility</p>
             <h2>See health, event flow and archived results in Azure.</h2>
             <p>
-              There is no packaged Grafana dashboard or Azure Workbook. The
-              deployed reference uses Application Insights and Log Analytics
-              as its monitoring surface.
+              The deployed reference ships two read-only views: a sign-in
+              protected operator console and an Azure Monitor workbook. Both
+              show only Herald&rsquo;s own queues, archive, registry and
+              telemetry. The console reads Herald&rsquo;s Storage; the
+              workbook reads Herald&rsquo;s Application Insights and Log
+              Analytics.
             </p>
+          </div>
+          <div class="split" style="margin-bottom: 1rem">
+            <div class="notice success">
+              <h3>Operator console</h3>
+              <ul class="feature-list">
+                <li>One page, signed in with Microsoft Entra ID; only the people you list can open it.</li>
+                <li>Pipeline queue depth and failed messages, the newest archived events and the consumer registry, refreshed every 30 seconds.</li>
+                <li>Read-only. It cannot send, replay or change anything.</li>
+              </ul>
+            </div>
+            <div class="notice">
+              <h3>Azure Monitor workbook</h3>
+              <ul class="feature-list">
+                <li>A funnel from Azure change to archived event, with runs and failures for each stage.</li>
+                <li>Throughput over time, why events are rejected, failed runs, exceptions and messages moved to failed queues.</li>
+                <li>Event Grid delivery metrics and the Function App inventory.</li>
+              </ul>
+            </div>
           </div>
           <div class="grid">
             <article class="card">
@@ -673,6 +694,16 @@ html[data-theme="dark"] {
                 </tr>
               </thead>
               <tbody>
+                <tr>
+                  <td><strong>Operator console</strong></td>
+                  <td>Function App → Overview → Default domain</td>
+                  <td>Pipeline queues, failed messages, archived events and the consumer registry</td>
+                </tr>
+                <tr>
+                  <td><strong>Azure Monitor workbook</strong></td>
+                  <td>Resource group → Herald operations, or Monitor → Workbooks</td>
+                  <td>Pipeline funnel, throughput, rejections, failures, exceptions and Event Grid delivery</td>
+                </tr>
                 <tr>
                   <td><strong>Herald Function Apps</strong></td>
                   <td>Resource group → Function App → Functions, Monitor, Log stream</td>
@@ -767,6 +798,12 @@ html[data-theme="dark"] {
               </tbody>
             </table>
           </div>
+          <p class="muted" style="margin-top: 1rem">
+            A fourth app, the operator console, sits outside this path. It has
+            its own managed identity, reads Herald&rsquo;s queue depth, archive
+            and registry, and can change nothing. It holds no role on any
+            consumer&rsquo;s resources.
+          </p>
         </div>
       </section>
 

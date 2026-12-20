@@ -21,11 +21,13 @@ ROOT = Path(
 ).resolve()
 PROJECTS = (
     ROOT / "src/Archive/Archive.csproj",
+    ROOT / "src/Console/Console.csproj",
     ROOT / "src/FeedController/FeedController.csproj",
     ROOT / "src/Sanitizer/Sanitizer.csproj",
 )
 LOCKS = (
     ROOT / "src/Archive/packages.lock.json",
+    ROOT / "src/Console/packages.lock.json",
     ROOT / "src/FeedController/packages.lock.json",
     ROOT / "src/Sanitizer/packages.lock.json",
     ROOT / "tests/build/Herald.Build.Tests/packages.lock.json",
@@ -85,6 +87,7 @@ ALLOWED_CHANGE_PREFIXES = (
     "src/FeedController/",
     "src/Sanitizer/",
     "src/Archive/",
+    "src/Console/",
     ".github/workflows/",
     "tools/ci/",
     ".github/ISSUE_TEMPLATE/",

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Herald operations</title>
+  <link rel="stylesheet" href="/assets/console.css">
+  <script src="/assets/console.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">H</span>
+      <div>
+        <h1>Herald</h1>
+        <p>Event feed operations</p>
+      </div>
+    </div>
+    <div class="controls">
+      <span class="live" aria-live="polite">
+        <span id="live-dot" class="dot"></span>
+        <span id="live-text">Connecting&hellip;</span>
+      </span>
+      <label class="auto">
+        <input id="auto" type="checkbox" checked>
+        Auto-refresh
+      </label>
+      <button id="refresh" type="button">Refresh now</button>
+      <span id="who" class="who"></span>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner" class="banner" role="alert" hidden>
+      <span id="banner-text"></span>
+      <a id="banner-action" class="button-link" href="/.auth/login/aad?post_login_redirect_uri=%2F" hidden>Sign in again</a>
+    </div>
+
+    <section class="cards" aria-label="Summary">
+      <article class="card">
+        <h2>Events waiting</h2>
+        <p id="kpi-backlog" class="big">&ndash;</p>
+        <p id="kpi-backlog-note" class="note">Reading the queues&hellip;</p>
+      </article>
+      <article id="card-failed" class="card">
+        <h2>Failed messages</h2>
+        <p id="kpi-failed" class="big">&ndash;</p>
+        <p id="kpi-failed-note" class="note">Reading the queues&hellip;</p>
+      </article>
+      <article class="card">
+        <h2>Archived today</h2>
+        <p id="kpi-archived" class="big">&ndash;</p>
+        <p id="kpi-archived-note" class="note">Reading the archive&hellip;</p>
+      </article>
+      <article class="card">
+        <h2>Registered consumers</h2>
+        <p id="kpi-registry" class="big">&ndash;</p>
+        <p id="kpi-registry-note" class="note">Reading the registry&hellip;</p>
+      </article>
+      <article class="card safe">
+        <h2>What this console can change</h2>
+        <p class="big small">Nothing</p>
+        <p class="note">It is read-only. It cannot send, replay or change anything.</p>
+      </article>
+    </section>
+
+    <section class="panel" aria-label="How an event travels">
+      <h2>How an event travels</h2>
+      <ol class="flow">
+        <li><strong>Azure</strong><span>A resource changes</span></li>
+        <li><strong>Intake</strong><span>Accepts the Azure change</span></li>
+        <li class="queue"><strong id="flow-q1">&ndash;</strong><span>herald-ingest queue</span></li>
+        <li><strong>Sanitizer</strong><span>Removes what consumers do not need</span></li>
+        <li class="queue"><strong id="flow-q2">&ndash;</strong><span>herald-canonical queue</span></li>
+        <li><strong>Archive</strong><span>Stores the event, then delivers it</span></li>
+        <li class="you"><strong>Consumers</strong><span>Receive the event</span></li>
+      </ol>
+    </section>
+
+    <div class="layout">
+      <div class="main-col">
+        <section class="panel feed" aria-label="Archived events">
+          <div class="panel-head">
+            <h2>Archived events</h2>
+            <span class="head-tools">
+              <label class="auto">
+                <input id="hide-noise" type="checkbox" checked>
+                Hide Azure deployment records
+              </label>
+              <span id="feed-meta" class="note"></span>
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Change</th>
+                  <th scope="col">Resource</th>
+                </tr>
+              </thead>
+              <tbody id="feed-body">
+                <tr><td colspan="3" class="empty">Loading&hellip;</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">The newest Azure changes Herald accepted, cleaned and archived.</p>
+        </section>
+
+        <section class="panel registry" aria-label="Consumer registry">
+          <div class="panel-head">
+            <h2>Consumer registry</h2>
+            <span id="registry-meta" class="note"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Consumer</th>
+                  <th scope="col">Destination</th>
+                  <th scope="col">Scope</th>
+                  <th scope="col">State</th>
+                </tr>
+              </thead>
+              <tbody id="registry-body">
+                <tr><td colspan="4" class="empty">Loading&hellip;</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Registry entries authorize scoped replay to a consumer. Live delivery is configured in the Archive worker and is not filtered by these entries.</p>
+        </section>
+      </div>
+
+      <aside class="side">
+        <section class="panel" aria-label="Queues">
+          <h2>Queues</h2>
+          <ul id="queues" class="list">
+            <li class="empty">Loading&hellip;</li>
+          </ul>
+        </section>
+
+        <section class="panel" aria-label="Open in Azure">
+          <h2>Dashboards and Azure</h2>
+          <ul class="list links">
+            <li><a id="link-workbook" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the dashboards (Azure Monitor workbook)</a></li>
+            <li><a id="link-rg" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the resource group in the Azure portal</a></li>
+            <li id="links-empty" class="note">Links appear once the console can read its Azure location.</li>
+          </ul>
+        </section>
+      </aside>
+    </div>
+
+    <details class="panel about">
+      <summary>About this page</summary>
+      <ul>
+        <li>This page is served by a small Azure Function app that only the people you list can sign in to.</li>
+        <li>It reads Herald&rsquo;s own queues, archive and registry, refreshes every 30 seconds, and never shows secrets or message contents.</li>
+        <li>It cannot send, replay or change anything. Replay stays a Herald worker operation.</li>
+        <li>For charts, failures and history, open the dashboards workbook from the panel above.</li>
+      </ul>
+    </details>
+  </main>
+</body>
+</html>
