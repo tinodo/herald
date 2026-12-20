@@ -77,15 +77,6 @@
     return `${Math.round(hours / 24)} days ago`;
   }
 
-  function describeResource(id) {
-    const marker = '/providers/';
-    const at = id.lastIndexOf(marker);
-    if (at < 0) return { name: id, type: '' };
-    const parts = id.slice(at + marker.length).split('/');
-    const types = parts.slice(1).filter((_, index) => index % 2 === 0);
-    return { name: parts[parts.length - 1], type: [parts[0], ...types].join('/') };
-  }
-
   function changeLabel(event) {
     if (event.type === 'feed.resource.deleted.v2' || event.operation === 'delete') return 'Deleted';
     if (event.operation === 'action') return 'Action performed';
@@ -112,11 +103,8 @@
   }
 
   // Azure writes a record for every deployment it runs; they say nothing
-  // about the workloads being watched, so they can be hidden.
-  function isNoise(subject) {
-    return typeof subject === 'string' && /\/providers\/Microsoft\.Resources\/deployments\//i.test(subject);
-  }
-
+  // about the workloads being watched, so they can be hidden. The server
+  // marks them, because the browser never receives the full resource ID.
   function setLive(ok, text) {
     $('live-dot').className = ok ? 'dot ok' : 'dot bad';
     $('live-text').textContent = text;
@@ -233,7 +221,7 @@
       return;
     }
     const hide = $('hide-noise').checked;
-    const items = hide ? feed.items.filter((event) => !isNoise(event.subject)) : feed.items;
+    const items = hide ? feed.items.filter((event) => !event.deploymentRecord) : feed.items;
     const hidden = feed.items.length - items.length;
     $('feed-meta').textContent = `Newest ${feed.items.length}`
       + (hidden > 0 ? `, ${hidden} deployment records hidden` : '')
@@ -255,10 +243,9 @@
       when.append(make('span', 'sub', formatTime(event.observedAt)));
       row.append(when);
       row.append(make('td', '', changeLabel(event)));
-      const resource = describeResource(event.subject);
       const target = make('td');
-      target.append(make('span', 'mono', resource.name));
-      if (resource.type) target.append(make('span', 'sub', resource.type));
+      target.append(make('span', 'mono', event.resourceName));
+      if (event.resourceType) target.append(make('span', 'sub', event.resourceType));
       row.append(target);
       body.append(row);
     }

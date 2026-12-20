@@ -141,7 +141,8 @@ public sealed class ConsoleRuntimeTests
                 out FeedEvent? changed));
         Assert.Equal("feed.resource.changed.v2", changed!.Type);
         Assert.Equal("write", changed.Operation);
-        Assert.Equal(subject, changed.Subject);
+        Assert.Equal("example", changed.ResourceName);
+        Assert.False(changed.DeploymentRecord);
         Assert.Equal("Microsoft.Storage/storageAccounts", changed.ResourceType);
 
         Assert.True(
@@ -164,6 +165,55 @@ public sealed class ConsoleRuntimeTests
                 out _));
         Assert.False(FeedEventParser.TryParse(Bytes("junk"), out _));
         Assert.False(FeedEventParser.TryParse(Bytes("[]"), out _));
+    }
+
+    [Fact]
+    public void FeedEventsNeverCarryTheSubscriptionOrResourceGroup()
+    {
+        string deployment = $"/subscriptions/{Subscription}/resourceGroups/rg-first" +
+            "/providers/Microsoft.Resources/deployments/rollout-7";
+        Assert.True(
+            FeedEventParser.TryParse(
+                Bytes(FeedJson("event-1", "write", deployment)),
+                out FeedEvent? record));
+        Assert.True(record!.DeploymentRecord);
+        Assert.Equal("rollout-7", record.ResourceName);
+
+        foreach (string subject in new[]
+        {
+            ResourceId("example"),
+            deployment,
+            $"/subscriptions/{Subscription}/resourceGroups/rg-first",
+            $"/subscriptions/{Subscription}",
+            "no-slashes-at-all",
+        })
+        {
+            Assert.True(
+                FeedEventParser.TryParse(
+                    Bytes(FeedJson("event-1", "write", subject)),
+                    out FeedEvent? item));
+            string shown = JsonSerializer.Serialize(item);
+            Assert.DoesNotContain(Subscription, shown);
+            Assert.DoesNotContain("subscriptions", shown);
+            Assert.DoesNotContain("subject", shown, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(
+            "rg-first",
+            FeedEventParser.ResourceNameOf(
+                $"/subscriptions/{Subscription}/resourceGroups/rg-first"));
+        Assert.Equal(
+            "(unnamed resource)",
+            FeedEventParser.ResourceNameOf($"/subscriptions/{Subscription}"));
+        Assert.Equal(
+            "lock1",
+            FeedEventParser.ResourceNameOf(
+                ResourceId("example") +
+                "/providers/Microsoft.Authorization/locks/lock1"));
+        Assert.Equal(
+            256,
+            FeedEventParser.ResourceNameOf(
+                ResourceId(new string('n', 400))).Length);
     }
 
     [Fact]

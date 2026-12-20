@@ -3,13 +3,18 @@ using System.Text.Json;
 
 namespace Herald.OperatorConsole;
 
+// What the console shows about one archived event. The full resource ID is
+// deliberately not part of it: it carries the subscription and resource group,
+// which the console never needs, so it is dropped here on the server rather
+// than hidden in the browser.
 public sealed record FeedEvent(
     string Id,
     string Type,
     string Operation,
-    string Subject,
+    string ResourceName,
     string ResourceType,
-    string ObservedAt);
+    string ObservedAt,
+    bool DeploymentRecord);
 
 public sealed record FeedListing(
     IReadOnlyList<FeedEvent> Items,
@@ -28,6 +33,11 @@ public interface IFeedReader
 public static class FeedEventParser
 {
     private const int MaximumText = 1024;
+    private const int MaximumName = 256;
+    private const string ProvidersMarker = "/providers/";
+    private const string DeploymentsSegment =
+        "/providers/Microsoft.Resources/deployments/";
+    private const string UnnamedResource = "(unnamed resource)";
 
     public static bool TryParse(
         ReadOnlyMemory<byte> json,
@@ -57,15 +67,50 @@ public static class FeedEventParser
                 id,
                 type,
                 operation,
-                subject,
+                ResourceNameOf(subject),
                 resourceType,
-                observed);
+                observed,
+                subject.Contains(
+                    DeploymentsSegment,
+                    StringComparison.OrdinalIgnoreCase));
             return true;
         }
         catch (JsonException)
         {
             return false;
         }
+    }
+
+    // Only the name of the changed resource leaves this method. A subject
+    // without a provider segment is a resource group or a subscription: the
+    // group's own name is shown, a subscription ID never is.
+    public static string ResourceNameOf(string subject)
+    {
+        int providers = subject.LastIndexOf(
+            ProvidersMarker,
+            StringComparison.OrdinalIgnoreCase);
+        string[] segments = providers >= 0
+            ? subject[(providers + ProvidersMarker.Length)..].Split('/')
+            : subject.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        bool resourceGroup = providers < 0
+            && segments.Length == 4
+            && segments[0].Equals(
+                "subscriptions",
+                StringComparison.OrdinalIgnoreCase)
+            && segments[2].Equals(
+                "resourceGroups",
+                StringComparison.OrdinalIgnoreCase);
+        string name = resourceGroup
+            ? segments[3]
+            : providers >= 0
+                ? segments[^1]
+                : string.Empty;
+        if (name.Length == 0)
+        {
+            return UnnamedResource;
+        }
+
+        return name.Length <= MaximumName ? name : name[..MaximumName];
     }
 
     private static bool TryText(
