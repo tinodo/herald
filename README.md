@@ -8,9 +8,9 @@ delivers those events to authorized services such as Augur.
 **Documentation:** [GitHub Pages](https://tinodo.github.io/herald/)
 
 **Runtime:** three .NET Azure Function workers provide Event Grid intake,
-canonicalization, private archive, scoped replay, and Augur fan-out. The
-reference development deployment uses managed identities and private data
-endpoints.
+canonicalization, private archive, scoped replay, and Augur fan-out. A fourth
+Function app, the operator console, shows what they are doing. The reference
+development deployment uses managed identities and private data endpoints.
 
 ## Capabilities
 
@@ -19,18 +19,44 @@ endpoints.
 - Persist canonical events for bounded, registry-authorized replay.
 - Publish the same canonical event to the Augur ingress queue.
 - Use managed identity for Azure Storage and telemetry access.
+- Show the running feed in a sign-in-protected operator console and an Azure
+  Monitor workbook. Both are read-only and show only Herald's own data.
 
 ## Observe the running system
 
-There is no packaged Grafana dashboard or Azure Workbook. The deployed
-reference sends worker telemetry to workspace-based Application Insights,
-then uses Azure Monitor and Log Analytics for health and diagnostics.
+Two read-only views ship with the runtime. Neither can send, replay or change
+anything, and neither shows data that belongs to a consumer.
+
+**Operator console.** One web page, hosted as its own Function app with its
+own managed identity. Only the people you list can sign in, through Microsoft
+Entra ID. It refreshes every 30 seconds and shows:
+
+- the depth of the `raw-events`, `herald-ingest` and `herald-canonical` queues
+  and of their failed-message queues;
+- the newest archived events: resource, change and time;
+- the consumer registry: who is registered, the destination type and name, a
+  scope summary, and whether the review is still current. Entries authorize
+  scoped replay; live delivery is configured in the Archive worker and is not
+  filtered by them.
+
+**Azure Monitor workbook.** *Herald operations*, in the deployment resource
+group (also under **Monitor → Workbooks**). It shows a funnel from Azure
+change to archived event with runs and failures for each stage, throughput
+over time, why events are rejected, failed runs, exceptions, messages moved to
+failed queues, Event Grid delivery metrics and the Function App inventory. It
+reads only Herald's own Application Insights.
+
+The templates and the owner script that turn both on belong to the deployment
+definition, which also decides who may sign in; they are not part of this
+repository.
+
+To go deeper, use the standard Azure views:
 
 1. Open the deployment resource group in the Azure portal and locate the
    Herald Function App workers and Application Insights resource.
 2. Filter to **Function App** resources to see the `FeedController`,
-   `Sanitizer`, and `Archive` workers. Each app provides **Functions**,
-   **Monitor**, and **Log stream**.
+   `Sanitizer`, and `Archive` workers and the operator console. Each app
+   provides **Functions**, **Monitor**, and **Log stream**.
 3. Open the Herald Application Insights resource for **Live metrics**,
    **Failures**, and **Logs**. This query summarizes worker invocations:
 

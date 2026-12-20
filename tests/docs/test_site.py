@@ -91,7 +91,8 @@ class HeraldDocumentationTests(unittest.TestCase):
     def test_operational_visibility_is_documented(self) -> None:
         normalized = " ".join(self.text.casefold().split())
         for statement in (
-            "no packaged grafana dashboard or azure workbook",
+            "operator console",
+            "azure monitor workbook",
             "application insights and log analytics",
             "event grid metrics",
             "herald-archive",

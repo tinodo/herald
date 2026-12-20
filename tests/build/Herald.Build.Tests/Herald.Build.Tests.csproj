@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Archive\Archive.csproj" />
+    <ProjectReference Include="..\..\..\src\Console\Console.csproj" />
     <ProjectReference Include="..\..\..\src\FeedController\FeedController.csproj" />
     <ProjectReference Include="..\..\..\src\Sanitizer\Sanitizer.csproj" />
   </ItemGroup>

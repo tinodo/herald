@@ -43,6 +43,7 @@ class BuildBoundaryTests(unittest.TestCase):
             "CONTRIBUTING.md",
             "tools/hygiene/check.py",
             "tools/github/verify.py",
+            "src/Console/Program.cs",
             "docs/security/overview.md",
             "docs/site/index.html",
             "README.md",
