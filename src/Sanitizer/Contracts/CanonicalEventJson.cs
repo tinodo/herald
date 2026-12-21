@@ -328,6 +328,50 @@ internal static class CanonicalEventJson
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
+    // Azure reports one resource ID in more than one casing. A change made by
+    // a template deployment carries ".../resourcegroups/...", a command-line
+    // change carries ".../resourceGroups/...", and the documented example of
+    // a write event uses the first form. Resource IDs are case-insensitive,
+    // so the intake rewrites the fixed words and the subscription UUID to the
+    // form this contract publishes and leaves every name and type exactly as
+    // Azure sent it. ParseArmResource stays strict: it checks the result.
+    public static string NormalizeArmId(string resourceId)
+    {
+        string[] parts = resourceId.Split('/');
+        if (parts.Length < 2 || parts[0].Length != 0)
+        {
+            return resourceId;
+        }
+
+        FixWord(parts, 1, "subscriptions");
+        if (parts.Length > 2)
+        {
+            parts[2] = NormalizeUuid(parts[2]);
+        }
+
+        FixWord(parts, 3, "resourceGroups");
+        FixWord(parts, 5, "providers");
+        return string.Join('/', parts);
+    }
+
+    public static string NormalizeUuid(string value)
+    {
+        return Guid.TryParseExact(value, "D", out _)
+            ? value.ToLowerInvariant()
+            : value;
+    }
+
+    private static void FixWord(string[] parts, int index, string word)
+    {
+        if (
+            index < parts.Length &&
+            Ascii.IsValid(parts[index]) &&
+            parts[index].Equals(word, StringComparison.OrdinalIgnoreCase))
+        {
+            parts[index] = word;
+        }
+    }
+
     public static ArmResource ParseArmResource(string resourceId)
     {
         JsonGuard.RequirePrintableAscii(
@@ -338,6 +382,7 @@ internal static class CanonicalEventJson
         string[] parts = resourceId.TrimStart('/').Split('/');
         if (
             !resourceId.StartsWith("/", StringComparison.Ordinal) ||
+            resourceId.StartsWith("//", StringComparison.Ordinal) ||
             parts.Length < 8 ||
             parts[0] != "subscriptions" ||
             parts[2] != "resourceGroups" ||

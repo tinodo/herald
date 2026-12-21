@@ -15,7 +15,19 @@ development deployment uses managed identities and private data endpoints.
 ## Capabilities
 
 - Accept Azure Event Grid resource events or bounded HTTP batches.
-- Normalize successful changes into versioned v2 CloudEvents.
+- Normalize successful changes into versioned v2 CloudEvents. Azure writes one
+  resource ID in more than one casing (a write event can carry `resourcegroups`,
+  as in Microsoft's documented example, where a delete event carries
+  `resourceGroups`), so the intake accepts any casing of the fixed words and
+  of the subscription UUID and publishes the ID in the form
+  `/subscriptions/<lowercase UUID>/resourceGroups/<group>/providers/...`.
+  Names and types keep the casing Azure gave them, so a consumer compares them
+  without regard to case.
+- Refuse, on purpose, what the v2 contract does not carry: a change to a nested
+  item such as a role assignment on a resource, a lock or a diagnostic setting,
+  and an event that disagrees with itself. A refusal is logged as the warning
+  *Rejected Event Grid input* and answered as received, so Azure does not send
+  the same change again; a fault still fails the run, so Azure does.
 - Persist canonical events for bounded, registry-authorized replay.
 - Publish the same canonical event to the Augur ingress queue.
 - Use managed identity for Azure Storage and telemetry access.
@@ -44,7 +56,11 @@ group (also under **Monitor → Workbooks**). It shows a funnel from Azure
 change to archived event with runs and failures for each stage, throughput
 over time, why events are rejected, failed runs, exceptions, messages moved to
 failed queues, Event Grid delivery metrics and the Function App inventory. It
-reads only Herald's own Application Insights.
+reads only Herald's own Application Insights. A change that Herald refuses on
+purpose is logged as the warning *Rejected Event Grid input*, with the reason,
+the operation and the shape of the resource ID (never a name), and is counted
+under *Why events are rejected*; it is answered as received, so it is not a
+failed run and Azure does not send it again. *Failed* means a fault.
 
 The templates and the owner script that turn both on belong to the deployment
 definition, which also decides who may sign in; they are not part of this
