@@ -8,6 +8,12 @@ namespace Herald.FeedController;
 public sealed class EventGridInputException(string message)
     : Exception(message);
 
+// The one refusal that time can undo: Azure's clock and this host's clock
+// disagree by a moment, so a change looks as if it happened after it was seen.
+// It is a fault and not a refusal, so Azure sends the change again.
+public sealed class EventGridClockException(string message)
+    : Exception(message);
+
 public sealed record EventGridBatchResult(
     System.Net.HttpStatusCode StatusCode,
     string ResponseJson,
@@ -200,7 +206,8 @@ public sealed class EventGridBatchProcessor
         string id = GetRequiredString(value, "id", 200);
         string eventType = GetRequiredString(value, "eventType", 200);
         string topic = GetRequiredString(value, "topic", 1024);
-        string subject = GetRequiredString(value, "subject", 1024);
+        string subject = CanonicalEventJson.NormalizeArmId(
+            GetRequiredString(value, "subject", 1024));
         string topicSubscription = ParseTopicSubscription(topic);
         ArmResource resource = CanonicalEventJson.ParseArmResource(subject);
         if (topicSubscription != resource.SubscriptionId)
@@ -222,13 +229,6 @@ public sealed class EventGridBatchProcessor
             ? CanonicalEventJson.DeletedEventType
             : CanonicalEventJson.ChangedEventType;
         DateTimeOffset occurredAt = ParseEventGridTime(value);
-        DateTimeOffset observedAt =
-            CanonicalEventJson.NormalizeUtcTime(timeProvider.GetUtcNow());
-        if (occurredAt > observedAt)
-        {
-            throw new EventGridInputException(
-                "The Activity Log event occurs after the observation time.");
-        }
 
         JsonElement data = GetRequiredObject(value, "data");
         JsonGuard.RequireValue(
@@ -237,10 +237,11 @@ public sealed class EventGridBatchProcessor
             "Succeeded",
             "$.data.status");
         string dataSubscription = CanonicalEventJson.ParseUuid(
-            RequireTrimmedPrintableString(
-                data,
-                "subscriptionId",
-                36),
+            CanonicalEventJson.NormalizeUuid(
+                RequireTrimmedPrintableString(
+                    data,
+                    "subscriptionId",
+                    36)),
             "$.data.subscriptionId");
         if (dataSubscription != resource.SubscriptionId)
         {
@@ -298,6 +299,16 @@ public sealed class EventGridBatchProcessor
             operation,
             operationName,
             resource.ResourceType);
+
+        // The one check that time can undo comes last, so an event that is
+        // invalid for any other reason is refused at once and never retried.
+        DateTimeOffset observedAt =
+            CanonicalEventJson.NormalizeUtcTime(timeProvider.GetUtcNow());
+        if (occurredAt > observedAt)
+        {
+            throw new EventGridClockException(
+                "The Activity Log event occurs after the observation time.");
+        }
 
         CanonicalEvent canonical = CanonicalEventJson.CreateResourceEvent(
             id,
@@ -477,6 +488,7 @@ public sealed class EventGridBatchProcessor
 
     private static string ParseTopicSubscription(string topic)
     {
+        topic = CanonicalEventJson.NormalizeArmId(topic);
         string[] parts = topic.TrimStart('/').Split('/');
         if (
             !topic.StartsWith("/", StringComparison.Ordinal) ||

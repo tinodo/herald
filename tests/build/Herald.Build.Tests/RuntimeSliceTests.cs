@@ -1,9 +1,11 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Azure.Messaging.EventGrid;
 using Herald.Archive;
 using Herald.FeedController;
 using Herald.Sanitizer;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Herald.Build.Tests;
@@ -18,6 +20,15 @@ public sealed class RuntimeSliceTests
             "4111",
             "8111",
             "111111111111");
+
+    private static readonly string LetterSubscription =
+        string.Join(
+            '-',
+            "aaaaaaaa",
+            "bbbb",
+            "4ccc",
+            "8ddd",
+            "eeeeeeeeeeee");
 
     private static readonly string ResourceId =
         $"/subscriptions/{SubscriptionId}/resourceGroups/rg-one/providers/" +
@@ -128,6 +139,290 @@ public sealed class RuntimeSliceTests
         Assert.Throws<EventGridInputException>(
             () => processor.Process(
                 Encoding.UTF8.GetBytes(failed)));
+    }
+
+    [Theory]
+    [InlineData("/subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", false)]
+    [InlineData("/subscriptions/{sub}/resourceGroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", false)]
+    [InlineData("/Subscriptions/{SUB}/ResourceGroups/rg-one/Providers/Microsoft.Compute/virtualMachines/vm-one", true)]
+    public void FeedAdmitsAnyCasingOfTheFixedPartsOfAnAzureId(
+        string template,
+        bool upperCaseUuid)
+    {
+        string lower = LetterSubscription;
+        string upper = LetterSubscription.ToUpperInvariant();
+        string subject = template
+            .Replace("{sub}", lower, StringComparison.Ordinal)
+            .Replace("{SUB}", upper, StringComparison.Ordinal);
+        EventGridBatchProcessor processor = new(
+            new FixedTimeProvider(Now));
+
+        EventGridBatchResult result = processor.Process(
+            Encoding.UTF8.GetBytes(
+                ActivityBatch(
+                    "evt:casing",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Compute/virtualMachines/write",
+                    "Succeeded",
+                    subjectOverride: subject,
+                    dataSubscriptionOverride:
+                        upperCaseUuid ? upper : lower,
+                    topicOverride:
+                        "/Subscriptions/" + (upperCaseUuid ? upper : lower))));
+
+        using JsonDocument document = JsonDocument.Parse(
+            Assert.Single(result.QueueMessages));
+        JsonElement root = document.RootElement;
+        Assert.Equal(
+            $"/subscriptions/{lower}/resourceGroups/rg-one/providers/" +
+                "Microsoft.Compute/virtualMachines/vm-one",
+            root.GetProperty("subject").GetString());
+        Assert.Equal(
+            "urn:herald:subscription:" + lower,
+            root.GetProperty("source").GetString());
+        Assert.Equal(
+            "Microsoft.Compute/virtualMachines",
+            root.GetProperty("data")
+                .GetProperty("resourceType")
+                .GetString());
+    }
+
+    [Fact]
+    public void FeedKeepsTheCasingOfNamesAndTypesThatAzureSends()
+    {
+        EventGridBatchProcessor processor = new(
+            new FixedTimeProvider(Now));
+        string subject =
+            $"/subscriptions/{SubscriptionId}/resourcegroups/RG-One/" +
+            "providers/Microsoft.Web/serverfarms/ASP-One";
+
+        EventGridBatchResult result = processor.Process(
+            Encoding.UTF8.GetBytes(
+                ActivityBatch(
+                    "evt:names",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Web/serverFarms/write",
+                    "Succeeded",
+                    subjectOverride: subject,
+                    resourceGroupOverride: "rg-one",
+                    resourceTypeOverride: "Microsoft.Web/serverFarms")));
+
+        using JsonDocument document = JsonDocument.Parse(
+            Assert.Single(result.QueueMessages));
+        Assert.Equal(
+            $"/subscriptions/{SubscriptionId}/resourceGroups/RG-One/" +
+                "providers/Microsoft.Web/serverfarms/ASP-One",
+            document.RootElement.GetProperty("subject").GetString());
+        Assert.Equal(
+            "Microsoft.Web/serverfarms",
+            document.RootElement
+                .GetProperty("data")
+                .GetProperty("resourceType")
+                .GetString());
+    }
+
+    [Theory]
+    [InlineData("/subscriptions/{sub}/resourceGroups/rg-one", "not a canonical resource-group ARM ID")]
+    [InlineData("/subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute", "not a canonical resource-group ARM ID")]
+    [InlineData("/subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Storage/storageAccounts/st1/providers/Microsoft.Insights/diagnosticSettings/ds1", "unsupported provider path")]
+    [InlineData("/subscriptions/{other}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", "topic and resource subscription differ")]
+    [InlineData("/subscriptions/not-a-uuid/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", "UUID")]
+    [InlineData("subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", "not a canonical resource-group ARM ID")]
+    [InlineData("//subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one", "not a canonical resource-group ARM ID")]
+    [InlineData("/subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one/", "not a canonical resource-group ARM ID")]
+    public void FeedStillRefusesWhatIsNotOneResourceOfTheTopicSubscription(
+        string template,
+        string reason)
+    {
+        EventGridBatchProcessor processor = new(
+            new FixedTimeProvider(Now));
+        string subject = template
+            .Replace("{sub}", SubscriptionId, StringComparison.Ordinal)
+            .Replace("{other}", LetterSubscription, StringComparison.Ordinal);
+
+        EventGridInputException error =
+            Assert.Throws<EventGridInputException>(
+                () => processor.Process(
+                    Encoding.UTF8.GetBytes(
+                        ActivityBatch(
+                            "evt:refused",
+                            "Microsoft.Resources.ResourceWriteSuccess",
+                            "Microsoft.Compute/virtualMachines/write",
+                            "Succeeded",
+                            subjectOverride: subject))));
+
+        Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARefusedChangeIsAnsweredAsReceivedAndLoggedWithoutNames()
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        ResourceGroupEventGridFunction function = new(
+            new EventGridBatchProcessor(new FixedTimeProvider(Now)),
+            logger);
+        string nested =
+            $"/subscriptions/{SubscriptionId}/resourcegroups/rg-one/" +
+            "providers/Microsoft.Storage/storageAccounts/private-name/" +
+            "providers/Microsoft.Insights/diagnosticSettings/ds1";
+
+        ResourceGroupEventGridOutput output = function.Run(
+            EventOf(
+                ActivityBatch(
+                    "evt:refused",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Insights/diagnosticSettings/write",
+                    "Succeeded",
+                    subjectOverride: nested)));
+
+        Assert.Empty(output.QueueMessages);
+        (LogLevel level, string message) = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Equal(
+            "Rejected Event Grid input: The subject has an unsupported " +
+                "provider path. (event evt:refused, event type " +
+                "Microsoft.Resources.ResourceWriteSuccess, operation " +
+                "Microsoft.Insights/diagnosticSettings/write, shape " +
+                "/subscriptions/{subscription}/resourcegroups/{group}/" +
+                "providers/Microsoft.Storage/storageAccounts/{name}/" +
+                "providers/{name}/diagnosticSettings/{name})",
+            message);
+        Assert.DoesNotContain("private-name", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("rg-one", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(SubscriptionId, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnAcceptedChangeIsQueuedAndNothingIsLogged()
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        ResourceGroupEventGridFunction function = new(
+            new EventGridBatchProcessor(new FixedTimeProvider(Now)),
+            logger);
+
+        ResourceGroupEventGridOutput output = function.Run(
+            EventOf(
+                ActivityBatch(
+                    "evt:accepted",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Compute/virtualMachines/write",
+                    "Succeeded",
+                    subjectOverride:
+                        $"/subscriptions/{SubscriptionId}/resourcegroups/" +
+                        "rg-one/providers/Microsoft.Compute/" +
+                        "virtualMachines/vm-one")));
+
+        Assert.Single(output.QueueMessages);
+        Assert.Empty(logger.Entries);
+    }
+
+    [Fact]
+    public void NoTextASenderChoseCanBendALogLine()
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        ResourceGroupEventGridFunction function = new(
+            new EventGridBatchProcessor(new FixedTimeProvider(Now)),
+            logger);
+        string forged = "Failure (event x), operation y\r\nz" +
+            new string('x', 100);
+
+        ResourceGroupEventGridOutput output = function.Run(
+            EventOf(
+                ActivityBatch(
+                    "evt:forged",
+                    forged,
+                    "Microsoft.Compute/virtualMachines/write\r\nsecond",
+                    "Succeeded")));
+
+        Assert.Empty(output.QueueMessages);
+        string message = Assert.Single(logger.Entries).Message;
+        Assert.DoesNotContain('\r', message);
+        Assert.DoesNotContain('\n', message);
+        Assert.Contains(
+            "event type Failure _event x__ operation y??zxxx",
+            message,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('x', 40), message, StringComparison.Ordinal);
+        Assert.Contains("virtualMachines/write??second", message, StringComparison.Ordinal);
+        Assert.Equal(2, message.Split(" (event ").Length);
+        Assert.Equal(1, message.Split(", operation ").Length - 1);
+        Assert.True(message.Length < 900, message.Length.ToString());
+    }
+
+    [Theory]
+    [InlineData("/subscriptions/{sub}resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one")]
+    [InlineData("/subscriptions/{sub}/resourcegroups/rg-one/Providers2/Microsoft.Compute/virtualMachines/vm-one")]
+    [InlineData("subscriptions/{sub}/resourcegroups/rg-one/providers/Microsoft.Compute/virtualMachines/vm-one")]
+    public void AnIdThatIsNotShapedLikeOneIsNotShownAtAll(string template)
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        ResourceGroupEventGridFunction function = new(
+            new EventGridBatchProcessor(new FixedTimeProvider(Now)),
+            logger);
+
+        ResourceGroupEventGridOutput output = function.Run(
+            EventOf(
+                ActivityBatch(
+                    "evt:malformed",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Compute/virtualMachines/write",
+                    "Succeeded",
+                    subjectOverride: template.Replace(
+                        "{sub}",
+                        SubscriptionId,
+                        StringComparison.Ordinal))));
+
+        Assert.Empty(output.QueueMessages);
+        string message = Assert.Single(logger.Entries).Message;
+        Assert.EndsWith("shape unrecognized)", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("rg-one", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("vm-one", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(SubscriptionId, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnInvalidEventFromTheFutureIsRefusedAtOnceAndNeverRetried()
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        ResourceGroupEventGridFunction function = new(
+            new EventGridBatchProcessor(
+                new FixedTimeProvider(Now.AddHours(-2))),
+            logger);
+
+        ResourceGroupEventGridOutput output = function.Run(
+            EventOf(
+                ActivityBatch(
+                    "evt:future-and-invalid",
+                    "Microsoft.Resources.ResourceWriteSuccess",
+                    "Microsoft.Compute/virtualMachines/write",
+                    "Failed")));
+
+        Assert.Empty(output.QueueMessages);
+        Assert.Single(logger.Entries);
+    }
+
+    [Fact]
+    public void AFaultIsStillAFailureSoAzureSendsTheChangeAgain()
+    {
+        ListLogger<ResourceGroupEventGridFunction> logger = new();
+        string batch = ActivityBatch(
+            "evt:fault",
+            "Microsoft.Resources.ResourceWriteSuccess",
+            "Microsoft.Compute/virtualMachines/write",
+            "Succeeded");
+        ResourceGroupEventGridFunction broken = new(
+            new EventGridBatchProcessor(new ThrowingTimeProvider()),
+            logger);
+        ResourceGroupEventGridFunction behind = new(
+            new EventGridBatchProcessor(
+                new FixedTimeProvider(Now.AddHours(-2))),
+            logger);
+
+        Assert.Throws<InvalidOperationException>(
+            () => broken.Run(EventOf(batch)));
+        Assert.Throws<EventGridClockException>(
+            () => behind.Run(EventOf(batch)));
+        Assert.Empty(logger.Entries);
     }
 
     [Fact]
@@ -423,16 +718,22 @@ public sealed class RuntimeSliceTests
         string id,
         string eventType,
         string operationName,
-        string status)
+        string status,
+        string? subjectOverride = null,
+        string? resourceGroupOverride = null,
+        string? resourceTypeOverride = null,
+        string? dataSubscriptionOverride = null,
+        string? topicOverride = null)
     {
+        string subject = subjectOverride ?? ResourceId;
         return JsonSerializer.Serialize(
             new[]
             {
                 new
                 {
                     id,
-                    topic = "/subscriptions/" + SubscriptionId,
-                    subject = ResourceId,
+                    topic = topicOverride ?? "/subscriptions/" + SubscriptionId,
+                    subject,
                     eventType,
                     eventTime = "2026-01-02T11:00:00Z",
                     data = new
@@ -441,7 +742,7 @@ public sealed class RuntimeSliceTests
                         {
                             action =
                                 "Microsoft.Compute/virtualMachines/write",
-                            scope = ResourceId,
+                            scope = subject,
                         },
                         claims = new
                         {
@@ -450,10 +751,11 @@ public sealed class RuntimeSliceTests
                         caller = "discard-me",
                         correlationId = "correlation-one",
                         resourceProvider = "Microsoft.Compute",
-                        resourceUri = ResourceId,
+                        resourceUri = subject,
                         operationName,
                         status,
-                        subscriptionId = SubscriptionId,
+                        subscriptionId =
+                            dataSubscriptionOverride ?? SubscriptionId,
                         tenantId =
                             string.Join(
                                 '-',
@@ -462,9 +764,11 @@ public sealed class RuntimeSliceTests
                                 "4222",
                                 "8222",
                                 "222222222222"),
-                        resourceGroupName = "rg-one",
+                        resourceGroupName =
+                            resourceGroupOverride ?? "rg-one",
                         resourceType =
-                            "Microsoft.Compute/virtualMachines",
+                            resourceTypeOverride ??
+                                "Microsoft.Compute/virtualMachines",
                         untrusted = new
                         {
                             mustNotSurvive = true,
@@ -603,6 +907,58 @@ public sealed class RuntimeSliceTests
         {
             return utcNow;
         }
+    }
+
+    private sealed class ThrowingTimeProvider : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            throw new InvalidOperationException("The clock failed.");
+        }
+    }
+
+    private sealed class ListLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+        {
+            return null;
+        }
+
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            return true;
+        }
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
+        }
+    }
+
+    private static EventGridEvent EventOf(string batch)
+    {
+        using JsonDocument document = JsonDocument.Parse(batch);
+        JsonElement item = document.RootElement[0];
+        return new EventGridEvent(
+            item.GetProperty("subject").GetString()!,
+            item.GetProperty("eventType").GetString()!,
+            item.GetProperty("dataVersion").GetString()!,
+            BinaryData.FromString(item.GetProperty("data").GetRawText()))
+        {
+            Id = item.GetProperty("id").GetString()!,
+            Topic = item.GetProperty("topic").GetString()!,
+            EventTime = DateTimeOffset.Parse(
+                item.GetProperty("eventTime").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture),
+        };
     }
 
     private sealed class InMemoryArchiveStore : ICanonicalArchiveStore
