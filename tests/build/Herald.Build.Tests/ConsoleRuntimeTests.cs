@@ -544,6 +544,44 @@ public sealed class ConsoleRuntimeTests
     }
 
     [Fact]
+    public async Task FeedCountsWhatWasArchivedInEachOfTheLastTwentyFourHours()
+    {
+        var storage = new FakeStorage();
+        // Path day, name and how long before Now the blob was archived. The
+        // last entry of the result is the hour that ends now.
+        foreach ((string day, string name, double hoursAgo) in new[]
+        {
+            ("20", "a", 0.0),
+            ("20", "b", 0.9),
+            ("20", "c", 1.1),
+            ("20", "skewed", -0.5),
+            ("20", "d", 10.0),
+            ("19", "e", 12.5),
+            ("19", "f", 23.5),
+            ("19", "too-old", 24.5),
+        })
+        {
+            storage.Add(
+                "herald-archive",
+                $"canonical/2026/12/{day}/{name}.ndjson",
+                Now.AddHours(-hoursAgo),
+                FeedJson(name, "write", ResourceId(name)));
+        }
+
+        FeedListing listing = await new ArchiveFeedReader(storage, "herald-archive")
+            .ListAsync(5, Now, CancellationToken.None);
+
+        int[] expected = new int[ArchiveFeedReader.ActivityHours];
+        expected[23] = 3;
+        expected[22] = 1;
+        expected[13] = 1;
+        expected[11] = 1;
+        expected[0] = 1;
+        Assert.Equal(expected, listing.HourlyCounts!.ToArray());
+        Assert.Equal(5, listing.ArchivedToday);
+    }
+
+    [Fact]
     public async Task SnapshotDegradesPerSectionAndCachesBriefly()
     {
         var clock = new MutableTimeProvider(Now);
@@ -687,6 +725,9 @@ public sealed class ConsoleRuntimeTests
         Assert.DoesNotMatch(new Regex(@"method\s*:\s*['""](?!GET)", RegexOptions.IgnoreCase), code);
         Assert.True(ConsoleAssets.TryGet("assets/console.css", out string styleType, out _));
         Assert.StartsWith("text/css", styleType, StringComparison.Ordinal);
+        Assert.True(ConsoleAssets.TryGet("assets/favicon.svg", out string iconType, out byte[] icon));
+        Assert.StartsWith("image/svg+xml", iconType, StringComparison.Ordinal);
+        Assert.DoesNotContain("<script", Encoding.UTF8.GetString(icon), StringComparison.OrdinalIgnoreCase);
         Assert.False(ConsoleAssets.TryGet("assets/../index.html", out _, out _));
         Assert.False(ConsoleAssets.TryGet("appsettings.json", out _, out _));
 
@@ -695,6 +736,27 @@ public sealed class ConsoleRuntimeTests
         Assert.DoesNotContain("unsafe", ConsoleResponses.ContentSecurityPolicy, StringComparison.Ordinal);
         Assert.Equal("no-store", ConsoleResponses.SecurityHeaders["Cache-Control"]);
         Assert.Equal("nosniff", ConsoleResponses.SecurityHeaders["X-Content-Type-Options"]);
+    }
+
+    [Fact]
+    public void EveryElementTheScriptReachesForIsInThePage()
+    {
+        Assert.True(ConsoleAssets.TryGet(null, out _, out byte[] html));
+        Assert.True(ConsoleAssets.TryGet("assets/console.js", out _, out byte[] script));
+        string page = Encoding.UTF8.GetString(html);
+        string code = Encoding.UTF8.GetString(script);
+
+        List<string> ids = Regex
+            .Matches(page, @"\bid=""([^""]+)""")
+            .Select(match => match.Groups[1].Value)
+            .ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        string[] reached = Regex
+            .Matches(code, @"\$\('([^']+)'\)")
+            .Select(match => match.Groups[1].Value)
+            .Distinct()
+            .ToArray();
+        Assert.All(reached, id => Assert.Contains(id, ids));
     }
 
     private static ConsoleRequestInfo Request(

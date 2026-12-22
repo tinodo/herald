@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Herald operations</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/console.css">
   <script src="/assets/console.js" defer></script>
 </head>
@@ -37,6 +38,14 @@
       <a id="banner-action" class="button-link" href="/.auth/login/aad?post_login_redirect_uri=%2F" hidden>Sign in again</a>
     </div>
 
+    <section id="status" class="status" role="status" aria-live="polite">
+      <span id="status-icon" class="icon" aria-hidden="true">&hellip;</span>
+      <div>
+        <strong id="status-title">Reading Herald&hellip;</strong>
+        <span id="status-detail" class="detail">One moment while the queues, the archive and the registry are read.</span>
+      </div>
+    </section>
+
     <section class="cards" aria-label="Summary">
       <article class="card">
         <h2>Events waiting</h2>
@@ -63,6 +72,20 @@
         <p class="big small">Nothing</p>
         <p class="note">It is read-only. It cannot send, replay or change anything.</p>
       </article>
+    </section>
+
+    <section class="panel" aria-label="Activity in the last 24 hours">
+      <div class="panel-head">
+        <h2>Activity in the last 24 hours</h2>
+        <span id="activity-meta" class="note"></span>
+      </div>
+      <div class="activity">
+        <div>
+          <div id="activity-chart"></div>
+          <p id="activity-summary" class="note chart-summary"></p>
+        </div>
+        <div id="breakdown" class="split" aria-label="What changed in the newest events"></div>
+      </div>
     </section>
 
     <section class="panel" aria-label="How an event travels">
@@ -138,13 +161,15 @@
           <ul id="queues" class="list">
             <li class="empty">Loading&hellip;</li>
           </ul>
+          <p id="queues-note" class="note" hidden>A message that failed five times is set aside here and kept for 7 days. It then disappears by itself.</p>
         </section>
 
         <section class="panel" aria-label="Open in Azure">
-          <h2>Dashboards and Azure</h2>
+          <h2>Dashboards and help</h2>
           <ul class="list links">
             <li><a id="link-workbook" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the dashboards (Azure Monitor workbook)</a></li>
             <li><a id="link-rg" href="#" target="_blank" rel="noopener noreferrer" hidden>Open the resource group in the Azure portal</a></li>
+            <li><a id="link-docs" href="#" target="_blank" rel="noopener noreferrer" hidden>Read the documentation</a></li>
             <li id="links-empty" class="note">Links appear once the console can read its Azure location.</li>
           </ul>
         </section>
@@ -157,7 +182,7 @@
         <li>This page is served by a small Azure Function app that only the people you list can sign in to.</li>
         <li>It reads Herald&rsquo;s own queues, archive and registry, refreshes every 30 seconds, and never shows secrets or message contents.</li>
         <li>It cannot send, replay or change anything. Replay stays a Herald worker operation.</li>
-        <li>For charts, failures and history, open the dashboards workbook from the panel above.</li>
+        <li>For charts, failures, the changes Herald refused and history, open the dashboards workbook from the panel above.</li>
       </ul>
     </details>
   </main>

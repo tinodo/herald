@@ -16,11 +16,15 @@ public sealed record FeedEvent(
     string ObservedAt,
     bool DeploymentRecord);
 
+// HourlyCounts has one entry for each of the last 24 hours, oldest first: how
+// many events were archived in that hour. It is counted from the listing the
+// reader already reads in full, so it costs no extra blob reads.
 public sealed record FeedListing(
     IReadOnlyList<FeedEvent> Items,
     int Examined,
     bool Truncated,
-    int ArchivedToday);
+    int ArchivedToday,
+    IReadOnlyList<int>? HourlyCounts = null);
 
 public interface IFeedReader
 {
@@ -146,6 +150,7 @@ public sealed class ArchiveFeedReader(
     public const int MaxBlobBytes = 70 * 1024;
     public const int MaxScan = 50_000;
     public const int MaxList = 100;
+    public const int ActivityHours = 24;
 
     private const int MaxDaysBack = 6;
     private const int Parallelism = 6;
@@ -163,6 +168,7 @@ public sealed class ArchiveFeedReader(
         var newest = new NewestBlobs(maximum);
         int examined = 0;
         int archivedToday = 0;
+        int[] hourly = new int[ActivityHours];
         bool truncated = false;
         DateTime today = now.UtcDateTime.Date;
         for (int back = 0; back <= MaxDaysBack && !truncated; back++)
@@ -192,6 +198,11 @@ public sealed class ArchiveFeedReader(
                 if (back == 0)
                 {
                     archivedToday++;
+                }
+
+                if (back <= 1)
+                {
+                    CountHour(hourly, now, item.LastModified);
                 }
 
                 if (item.Length is > 0 and <= MaxBlobBytes)
@@ -241,6 +252,28 @@ public sealed class ArchiveFeedReader(
             parsed.OfType<FeedEvent>().ToArray(),
             examined,
             truncated,
-            archivedToday);
+            archivedToday,
+            hourly);
+    }
+
+    // The last entry is the hour that ends now. A blob stamped a little in
+    // the future (clock skew between machines) counts in that last hour.
+    private static void CountHour(
+        int[] hours,
+        DateTimeOffset now,
+        DateTimeOffset modified)
+    {
+        double ago = (now - modified).TotalHours;
+        if (ago is < 0 and > -1)
+        {
+            ago = 0;
+        }
+
+        if (ago < 0 || ago >= hours.Length)
+        {
+            return;
+        }
+
+        hours[hours.Length - 1 - (int)ago]++;
     }
 }

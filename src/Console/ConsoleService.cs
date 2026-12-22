@@ -11,7 +11,8 @@ public sealed record FeedSection(
     int Examined,
     bool Truncated,
     int ArchivedToday,
-    IReadOnlyList<FeedEvent> Items);
+    IReadOnlyList<FeedEvent> Items,
+    IReadOnlyList<int> HourlyCounts);
 
 public sealed record RegistryView(
     string EntryId,
@@ -127,13 +128,14 @@ public sealed class ConsoleService(
                 listing.ArchivedToday,
                 listing.Items
                     .OrderByDescending(item => item.ObservedAt)
-                    .ToArray());
+                    .ToArray(),
+                listing.HourlyCounts ?? []);
         }
         catch (Exception exception)
             when (exception is not OperationCanceledException)
         {
             logger.LogWarning(exception, "Feed listing failed.");
-            return new FeedSection(false, 0, false, 0, []);
+            return new FeedSection(false, 0, false, 0, [], []);
         }
     }
 
