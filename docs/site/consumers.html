@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="The Herald v2 event contract, the subscriber registry, replay, and how to verify the bundle." />
+    <title>Consume the feed | Herald</title>
+    <script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="brand" href="index.html" aria-label="Herald documentation home">
+          <span class="brand-mark" aria-hidden="true">H</span>
+          <span>Herald</span>
+        </a>
+        <nav class="nav-links" aria-label="Documentation pages">
+          <a href="index.html">Overview</a>
+          <a href="architecture.html">Architecture</a>
+          <a href="consumers.html" aria-current="page">Consume the feed</a>
+          <a href="operate.html">Operate</a>
+        </nav>
+        <button class="theme-toggle" id="theme-toggle" type="button">
+          Switch theme
+        </button>
+      </div>
+    </header>
+
+    <main id="main">
+<div class="shell">
+<header class="page-head">
+<p class="eyebrow">Consume the feed</p>
+<h1>A small, hash-pinned contract.</h1>
+<p class="lede">Version 2 is explicit and bounded. Everything a consumer may rely on is in the bundle, and the bundle can be verified on its own.</p>
+</header>
+<div class="doc">
+<nav class="toc" aria-label="On this page"><h2>On this page</h2><ol><li><a href="#events">The v2 events</a></li><li><a href="#ids">Resource IDs</a></li><li><a href="#registry">Subscriber registry</a></li><li><a href="#replay">Replay</a></li><li><a href="#verify">Verify the contract</a></li><li><a href="#evolution">How it changes</a></li></ol></nav>
+<div class="doc-body">
+<section id="events">
+<h2>The v2 events</h2>
+<p>Herald publishes CloudEvents 1.0. The major version is part of the CloudEvent <code>type</code>, not inferred from a route, a worker name or a repository version.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Type</th><th>Purpose</th><th>Required data</th></tr></thead>
+<tbody>
+<tr><td><code>feed.resource.changed.v2</code></td><td>A successful write or action hint for one canonical resource</td><td><code>subscriptionId</code>, <code>resourceType</code>, <code>operation</code>, <code>outcome</code>, <code>occurredAt</code>, <code>observedAt</code></td></tr>
+<tr><td><code>feed.resource.deleted.v2</code></td><td>A successful delete hint for one canonical resource</td><td>The same fields, with <code>operation</code> <code>delete</code></td></tr>
+<tr><td><code>feed.subscription.connected.v2</code></td><td>Control evidence that a verified subscription connection is active. It does not describe resource state.</td><td><code>subscriptionId</code>, <code>connectionGeneration</code>, <code>connectedAt</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A changed event looks like this (placeholders instead of real identifiers):</p>
+<pre><code>{
+  "specversion": "1.0",
+  "id": "evt-0001",
+  "source": "urn:herald:subscription:&lt;subscription-uuid&gt;",
+  "type": "feed.resource.changed.v2",
+  "subject": "/subscriptions/&lt;subscription-uuid&gt;/resourceGroups/rg-payments/providers/Microsoft.Storage/storageAccounts/stpayments01",
+  "time": "2026-12-22T09:15:04Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "subscriptionId": "&lt;subscription-uuid&gt;",
+    "resourceType": "Microsoft.Storage/storageAccounts",
+    "operation": "write",
+    "outcome": "Succeeded",
+    "occurredAt": "2026-12-22T09:15:03Z",
+    "observedAt": "2026-12-22T09:15:04Z"
+  }
+}</code></pre>
+<ul class="feature-list mt">
+<li>The CloudEvent <code>source</code> is <code>urn:herald:subscription:&lt;UUID&gt;</code>, and <code>(source, id)</code> is the portable deduplication key.</li>
+<li>Events are at most 64 KiB, use explicit UTC <code>Z</code> timestamps and have no arbitrary top-level or data properties.</li>
+<li>Resource events require <code>subject</code> to be the canonical resource ID. Control events carry no <code>subject</code>, <code>resourceId</code>, <code>resourceType</code> or <code>operation</code>.</li>
+<li>A consumer must not infer resource state from the control event, or from a delete event: both are hints that something happened.</li>
+</ul>
+</section>
+<section id="ids">
+<h2>Resource IDs</h2>
+<p>Herald publishes a resource ID as <code>/subscriptions/&lt;lowercase UUID&gt;/resourceGroups/&lt;group&gt;/providers/...</code>. The fixed words and the UUID are normalized. Resource names and types keep the casing Azure gave them, so compare names and types without regard to case.</p>
+</section>
+<section id="registry">
+<h2>Subscriber registry</h2>
+<p>An entry in the subscriber registry (<code>subscriber-registry.schema.json</code>) binds one consumer to:</p>
+<ul class="feature-list">
+<li>a subscription scope with bounded resource-group, resource-type, operation and event-type filters;</li>
+<li>one approved destination: a Storage queue, a Service Bus queue or topic, or an Event Hub;</li>
+<li>one delivery identity, and a retry policy (1 to 10 attempts, initial back-off up to an hour);</li>
+<li>a review: an entry is reviewed for at most 366 days.</li>
+</ul>
+<div class="notice mt"><strong>Entries authorize scoped replay.</strong> Live delivery is configured in the Archive worker and is not filtered by the registry.</div>
+</section>
+<section id="replay">
+<h2>Replay</h2>
+<p>A replay command (<code>replay-command.schema.json</code>) asks Archive to send archived events again. It is bound to a registry entry and a reviewed command reference.</p>
+<ul class="feature-list">
+<li>The window is shorter than 14 days and cannot extend after <code>requestedAt</code>.</li>
+<li>It carries the exact approved <code>registryRevision</code>.</li>
+<li>It cannot name a consumer, subscription, resource scope or event type outside the registry grant, and it carries no alternate destination.</li>
+<li>The replay endpoint requires Function authorization.</li>
+</ul>
+</section>
+<section id="verify">
+<h2>Verify the contract</h2>
+<p>The bundle's manifest records every file's SHA-256 digest and an aggregate <code>bundleSha256</code>. The verifier needs only the bundle and Python's standard library: no checkout of the feed application, no credentials, no network.</p>
+<pre><code>python contracts/feed/verify_bundle.py</code></pre>
+<p>Validate an event, a registry entry or a replay command, and see the sanitized form Herald would emit:</p>
+<pre><code>python tools/contract/check_contract.py validate --kind event --path event.json
+python tools/contract/check_contract.py sanitize-event --path event.json
+python tools/contract/check_contract.py validate --kind registry --path registry.json
+python tools/contract/check_contract.py validate --kind replay --path replay.json --registry registry.json</code></pre>
+<p class="muted">The schemas are in <a href="https://github.com/tinodo/herald/tree/main/contracts/feed">contracts/feed</a> and <a href="https://github.com/tinodo/herald/tree/main/registry/schema">registry/schema</a>; the long form is in <a href="https://github.com/tinodo/herald/blob/main/docs/contracts/README.md">docs/contracts</a>.</p>
+</section>
+<section id="evolution">
+<h2>How the contract changes</h2>
+<p>A minor change may add optional fields only. A breaking change needs a new major <code>type</code>, a new bundle major where needed, and explicit consumer opt-in.</p>
+</section>
+</div>
+</div>
+</div>
+    </main>
+
+    <footer class="footer">
+      <div class="shell footer-inner">
+        <span>Herald · Sanitized Azure resource-change feed</span>
+        <span
+          ><a href="https://github.com/tinodo/herald">Repository</a>
+          · <a href="https://github.com/tinodo/herald/blob/main/SECURITY.md">Security policy</a>
+          · MIT</span
+        >
+      </div>
+    </footer>
+
+    <script>
+      const toggle = document.querySelector("#theme-toggle");
+      const updateLabel = () => {
+        const dark = document.documentElement.dataset.theme === "dark";
+        toggle.textContent = dark ? "Use light theme" : "Use dark theme";
+        toggle.setAttribute("aria-label", toggle.textContent);
+      };
+      toggle.addEventListener("click", () => {
+        const next =
+          document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = next;
+        updateLabel();
+      });
+      updateLabel();
+    </script>
+  </body>
+</html>

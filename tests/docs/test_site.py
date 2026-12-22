@@ -7,7 +7,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SITE = ROOT / "docs/site/index.html"
+SITE_DIR = ROOT / "docs/site"
+PAGES = ("index", "architecture", "consumers", "operate")
+STYLE_SHEET = SITE_DIR / "site.css"
+LOCAL_FILES = {"site.css", "favicon.svg"}
 THEME_SCRIPT = """<script>
   (() => {
     const param = new URLSearchParams(window.location.search).get("scoutTheme");
@@ -16,6 +19,7 @@ THEME_SCRIPT = """<script>
     document.documentElement.setAttribute("data-theme", theme);
   })();
 </script>"""
+TOKEN_BLOCKS = r":root\s*\{.*?\}|html\[data-theme=\"dark\"\]\s*\{.*?\}"
 
 
 class SiteParser(HTMLParser):
@@ -23,7 +27,12 @@ class SiteParser(HTMLParser):
         super().__init__()
         self.ids: set[str] = set()
         self.fragment_links: list[str] = []
+        self.page_links: list[str] = []
+        self.nav_links: list[tuple[str, bool]] = []
         self.remote_resources: list[str] = []
+        self.title = ""
+        self._in_title = False
+        self._in_nav = False
 
     def handle_starttag(
         self,
@@ -33,28 +42,67 @@ class SiteParser(HTMLParser):
         values = dict(attrs)
         if values.get("id"):
             self.ids.add(values["id"] or "")
-        if tag == "a" and (values.get("href") or "").startswith("#"):
-            self.fragment_links.append((values.get("href") or "")[1:])
+        href = values.get("href") or ""
+        if tag == "nav" and values.get("aria-label") == "Documentation pages":
+            self._in_nav = True
+        if tag == "a" and href.startswith("#"):
+            self.fragment_links.append(href[1:])
+        elif tag == "a" and re.match(r"^[a-z]+\.html(#[A-Za-z0-9_-]+)?$", href):
+            self.page_links.append(href)
+            if self._in_nav:
+                self.nav_links.append((href, values.get("aria-current") == "page"))
         if tag in {"img", "iframe", "source", "video", "audio"}:
             self.remote_resources.append(values.get("src") or "")
         if tag == "script" and values.get("src"):
             self.remote_resources.append(values["src"] or "")
-        if tag == "link" and values.get("href"):
-            self.remote_resources.append(values["href"] or "")
+        if tag == "link" and href and href not in LOCAL_FILES:
+            self.remote_resources.append(href)
+        if tag == "title" and not self.title:
+            self._in_title = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+        if tag == "nav":
+            self._in_nav = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+
+
+def load_pages() -> dict[str, tuple[str, SiteParser]]:
+    pages = {}
+    for name in PAGES:
+        text = (SITE_DIR / f"{name}.html").read_text(encoding="utf-8")
+        parser = SiteParser()
+        parser.feed(text)
+        pages[name] = (text, parser)
+    return pages
 
 
 class HeraldDocumentationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.text = SITE.read_text(encoding="utf-8")
-        cls.parser = SiteParser()
-        cls.parser.feed(cls.text)
+        cls.pages = load_pages()
+        cls.text = "\n".join(text for text, _ in cls.pages.values())
+        cls.style = STYLE_SHEET.read_text(encoding="utf-8")
 
     def test_site_is_present_and_not_linked(self) -> None:
-        self.assertTrue(SITE.is_file())
-        self.assertFalse(SITE.is_symlink())
-        self.assertIn("<title>Herald | Sanitized resource-change feed</title>", self.text)
-        self.assertIn('name="description"', self.text)
+        for name in (*PAGES, "site"):
+            path = SITE_DIR / (f"{name}.css" if name == "site" else f"{name}.html")
+            self.assertTrue(path.is_file(), name)
+            self.assertFalse(path.is_symlink(), name)
+        self.assertTrue((SITE_DIR / "favicon.svg").is_file())
+        index = self.pages["index"][1]
+        self.assertEqual(index.title, "Herald | Sanitized resource-change feed")
+        titles = [parser.title for _, parser in self.pages.values()]
+        self.assertEqual(len(titles), len(set(titles)))
+        for name, (text, parser) in self.pages.items():
+            self.assertIn('name="description"', text, name)
+            self.assertTrue(parser.title.strip(), name)
+            if name != "index":
+                self.assertTrue(parser.title.endswith(" | Herald"), name)
 
     def test_runtime_capabilities_are_customer_facing(self) -> None:
         normalized = " ".join(self.text.casefold().split())
@@ -93,7 +141,7 @@ class HeraldDocumentationTests(unittest.TestCase):
         for statement in (
             "operator console",
             "azure monitor workbook",
-            "application insights and log analytics",
+            "application insights",
             "event grid metrics",
             "herald-archive",
             "herald-events",
@@ -103,8 +151,49 @@ class HeraldDocumentationTests(unittest.TestCase):
         ):
             self.assertIn(statement.casefold(), normalized)
 
+    def test_intake_rules_and_refusals_are_explained(self) -> None:
+        normalized = " ".join(self.pages["architecture"][0].casefold().split())
+        for statement in (
+            "any casing of an id is accepted",
+            "refused on purpose",
+            "rejected event grid input",
+            "answered as received",
+            "a fault is a failure",
+        ):
+            self.assertIn(statement, normalized)
+
+    def test_the_numbers_on_the_operator_pages_are_explained(self) -> None:
+        normalized = " ".join(self.pages["operate"][0].casefold().split())
+        for statement in (
+            "what the numbers mean",
+            "rejected by herald",
+            "refused on purpose",
+            "failed runs",
+            "messages moved to failed queues",
+            "kept for seven days",
+            "when something looks wrong",
+        ):
+            self.assertIn(statement, normalized)
+
+    def test_consumers_find_the_contract_registry_and_replay_rules(self) -> None:
+        normalized = " ".join(self.pages["consumers"][0].casefold().split())
+        for statement in (
+            "is the portable deduplication key",
+            "at most 64 kib",
+            "366 days",
+            "shorter than 14 days",
+            "registryrevision",
+            "verify_bundle.py",
+            "new major",
+        ):
+            self.assertIn(statement.casefold(), normalized)
+
     def test_theme_contract_is_exact_and_component_colors_are_variables(self) -> None:
-        self.assertIn(THEME_SCRIPT, self.text)
+        for name, (text, _) in self.pages.items():
+            self.assertIn(THEME_SCRIPT, text, name)
+            # Colours live in the style sheet's theme variables only.
+            self.assertNotRegex(text, r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", name)
+            self.assertNotRegex(text, r"\sstyle\s*=", name)
         required_variables = (
             "--cp-bg",
             "--cp-bg-elevated",
@@ -131,30 +220,47 @@ class HeraldDocumentationTests(unittest.TestCase):
             "--cp-highlight",
         )
         for variable in required_variables:
-            self.assertIn(variable, self.text)
-        component_css = re.sub(
-            r":root\s*\{.*?\}|html\[data-theme=\"dark\"\]\s*\{.*?\}",
-            "",
-            self.text,
-            flags=re.DOTALL,
+            self.assertIn(variable, self.style)
+        self.assertEqual(
+            len(re.findall(r"html\[data-theme=\"dark\"\]\s*\{", self.style)), 1
         )
+        component_css = re.sub(TOKEN_BLOCKS, "", self.style, flags=re.DOTALL)
         self.assertNotRegex(
             component_css,
             r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(",
         )
         self.assertIn(
             '"Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif',
-            " ".join(self.text.split()),
+            " ".join(self.style.split()),
         )
 
-    def test_site_is_self_contained_with_valid_fragment_links(self) -> None:
-        self.assertEqual(self.parser.remote_resources, [])
+    def test_site_is_self_contained_with_valid_links(self) -> None:
         self.assertNotRegex(
-            self.text,
-            r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource",
+            self.style,
+            r"url\(|@import|https?://",
         )
-        missing = sorted(set(self.parser.fragment_links) - self.parser.ids)
-        self.assertEqual(missing, [])
+        for name, (text, parser) in self.pages.items():
+            self.assertEqual(parser.remote_resources, [], name)
+            self.assertNotRegex(
+                text,
+                r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource",
+                name,
+            )
+            self.assertEqual(
+                sorted(set(parser.fragment_links) - parser.ids), [], name
+            )
+            for link in parser.page_links:
+                target, _, fragment = link.partition("#")
+                self.assertIn(target.removesuffix(".html"), PAGES, (name, link))
+                if fragment:
+                    self.assertIn(fragment, self.pages[target.removesuffix(".html")][1].ids, (name, link))
+
+    def test_every_page_has_the_same_navigation_and_marks_itself(self) -> None:
+        expected = [f"{name}.html" for name in PAGES]
+        for name, (_, parser) in self.pages.items():
+            self.assertEqual([link for link, _ in parser.nav_links], expected, name)
+            current = [link for link, is_current in parser.nav_links if is_current]
+            self.assertEqual(current, [f"{name}.html"], name)
 
     def test_public_text_has_no_environment_or_local_identifiers(self) -> None:
         public_text = self.text + (ROOT / "README.md").read_text(encoding="utf-8")
