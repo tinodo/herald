@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="How to watch Herald, what its numbers mean and what to do when something looks wrong." />
+    <title>Operate | Herald</title>
+    <script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="brand" href="index.html" aria-label="Herald documentation home">
+          <span class="brand-mark" aria-hidden="true">H</span>
+          <span>Herald</span>
+        </a>
+        <nav class="nav-links" aria-label="Documentation pages">
+          <a href="index.html">Overview</a>
+          <a href="architecture.html">Architecture</a>
+          <a href="consumers.html">Consume the feed</a>
+          <a href="operate.html" aria-current="page">Operate</a>
+        </nav>
+        <button class="theme-toggle" id="theme-toggle" type="button">
+          Switch theme
+        </button>
+      </div>
+    </header>
+
+    <main id="main">
+<div class="shell">
+<header class="page-head">
+<p class="eyebrow">Operate</p>
+<h1>Is Herald working? Start with one sentence.</h1>
+<p class="lede">The console and the workbook both open with a plain answer. This page explains what is behind it and what to do when it says otherwise.</p>
+</header>
+<div class="doc">
+<nav class="toc" aria-label="On this page"><h2>On this page</h2><ol><li><a href="#observe">Watch it</a></li><li><a href="#numbers">What the numbers mean</a></li><li><a href="#troubleshoot">When something looks wrong</a></li><li><a href="#kusto">Ask Application Insights</a></li></ol></nav>
+<div class="doc-body">
+<section id="observe">
+<h2>Watch it</h2>
+<p>Two read-only views ship with the runtime. Neither can send, replay or change anything, and neither shows data that belongs to a consumer.</p>
+<div class="split">
+<div class="notice success"><h3>Operator console</h3><ul class="feature-list">
+<li>One web page, signed in with Microsoft Entra ID; only the people you list can open it.</li>
+<li>It opens with one sentence: Herald is working, working and something needs a look, or part of the page could not be read.</li>
+<li>The last 24 hours as a chart of events archived each hour, and what kind of change and which resource types they were.</li>
+<li>Queue depth and failed messages, the newest archived events, and the consumer registry, refreshed every 30 seconds.</li>
+</ul></div>
+<div class="notice"><h3>Azure Monitor workbook</h3><ul class="feature-list">
+<li>A status line that says whether Herald is working in the time range you pick.</li>
+<li>Tabs: <strong>Overview</strong> (where the changes Azure sent went, throughput, the pipeline), <strong>Refused changes</strong> (why and what kind), <strong>Faults</strong>, and <strong>Platform</strong> (Event Grid metrics and the Function App inventory).</li>
+<li>It reads only Herald's own Application Insights, with the viewer's own permissions.</li>
+</ul></div>
+</div>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Azure resource</th><th>Portal path</th><th>What to inspect</th></tr></thead>
+<tbody>
+<tr><td><strong>Operator console</strong></td><td>Function App → Overview → Default domain</td><td>Pipeline queues, failed messages, archived events and the consumer registry</td></tr>
+<tr><td><strong>Azure Monitor workbook</strong></td><td>Resource group → Herald operations, or Monitor → Workbooks</td><td>Status, funnel, throughput, refusals, failures, exceptions and Event Grid delivery</td></tr>
+<tr><td><strong>Herald Function Apps</strong></td><td>Resource group → Function App → Functions, Monitor, Log stream</td><td>Registered workers, live logs, successful and failed invocations</td></tr>
+<tr><td><strong>Application Insights</strong></td><td>Live metrics, Failures, Logs</td><td>Worker requests, exceptions, dependencies and processing traces</td></tr>
+<tr><td><strong>Event Grid system topic</strong></td><td>Metrics</td><td>Published, matched, delivered, failed, dropped and dead-lettered events</td></tr>
+<tr><td><strong>Herald Storage</strong></td><td>Data storage → Queues and Containers</td><td><code>raw-events</code>, <code>herald-ingest</code>, <code>herald-canonical</code> and <code>herald-archive</code></td></tr>
+<tr><td><strong>GitHub Actions</strong></td><td>Repository → Actions → validate or docs</td><td>Build, policy checks, site verification and Pages deployment for main</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="numbers">
+<h2>What the numbers mean</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Number</th><th>What it counts</th><th>Is it a problem?</th></tr></thead>
+<tbody>
+<tr><td><strong>Azure changes received</strong></td><td>Every change Azure delivered to FeedController, including the ones it refused</td><td>No</td></tr>
+<tr><td><strong>Rejected by Herald</strong> (refused on purpose)</td><td>Changes the v2 contract does not carry. Each is logged with its reason, the operation and the shape of the resource ID.</td><td>No. It is the contract working. The <em>Refused changes</em> tab says why.</td></tr>
+<tr><td><strong>Archived and delivered</strong></td><td>Canonical events Archive stored and passed on</td><td>No</td></tr>
+<tr><td><strong>Failed runs</strong></td><td>A function run that did not finish</td><td>Yes: a fault. The change is tried again.</td></tr>
+<tr><td><strong>Messages moved to failed queues</strong></td><td>A message that could not be processed after several tries</td><td>Look at it. Such messages are kept for seven days and then removed.</td></tr>
+</tbody>
+</table>
+</div>
+<p class="muted">Azure's own <em>delivered</em> count includes the changes Herald refused, because Herald answered them as received.</p>
+</section>
+<section id="troubleshoot">
+<h2>When something looks wrong</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>You see</th><th>It usually means</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>The status says <em>Quiet</em></td><td>No Azure change arrived in the time range.</td><td>Pick a longer range. A development subscription can be silent for hours. A deployment or any resource change in the watched resource group produces events.</td></tr>
+<tr><td><em>Rejected by Herald</em> is not zero</td><td>Herald refused changes the v2 contract does not carry.</td><td>Nothing. Open <em>Refused changes</em> to see the reason and the kind of change.</td></tr>
+<tr><td><em>Needs a look</em></td><td>A run failed, or changes were accepted but none was archived.</td><td>Open <em>Faults</em>: it lists the failed runs, the exceptions and the failed queues.</td></tr>
+<tr><td>Failed messages is not zero</td><td>A message could not be processed after several tries.</td><td>The console shows it in amber, not red, because the messages go by themselves after seven days. Look at the Faults tab if the number grows.</td></tr>
+<tr><td>The console says part of the page could not be read</td><td>A queue, the archive or the registry could not be reached.</td><td>The part that could be read is still shown. Check the Function App's Log stream and that the console's identity still has its read roles.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="kusto">
+<h2>Ask Application Insights</h2>
+<p>In the Herald Application Insights resource, run this in Logs to summarize the last 24 hours:</p>
+<pre><code>requests
+| where timestamp &gt; ago(24h)
+| summarize invocations = count(), failures = countif(success == false)
+    by cloud_RoleName, operation_Name
+| order by failures desc, invocations desc</code></pre>
+<p>Find recent exceptions with:</p>
+<pre><code>exceptions
+| where timestamp &gt; ago(24h)
+| project timestamp, cloud_RoleName, operation_Name, type, outerMessage
+| order by timestamp desc</code></pre>
+<p class="muted">The host writes each log line a second time as a row that has no operation. When you count lines of your own, filter on the intake function's operation (for example <code>operation_Name == 'ResourceGroupEventGrid'</code>) so each is counted once.</p>
+</section>
+</div>
+</div>
+</div>
+    </main>
+
+    <footer class="footer">
+      <div class="shell footer-inner">
+        <span>Herald · Sanitized Azure resource-change feed</span>
+        <span
+          ><a href="https://github.com/tinodo/herald">Repository</a>
+          · <a href="https://github.com/tinodo/herald/blob/main/SECURITY.md">Security policy</a>
+          · MIT</span
+        >
+      </div>
+    </footer>
+
+    <script>
+      const toggle = document.querySelector("#theme-toggle");
+      const updateLabel = () => {
+        const dark = document.documentElement.dataset.theme === "dark";
+        toggle.textContent = dark ? "Use light theme" : "Use dark theme";
+        toggle.setAttribute("aria-label", toggle.textContent);
+      };
+      toggle.addEventListener("click", () => {
+        const next =
+          document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = next;
+        updateLabel();
+      });
+      updateLabel();
+    </script>
+  </body>
+</html>

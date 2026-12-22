@@ -5,7 +5,10 @@ stream for downstream applications. It receives resource-change events,
 removes fields that consumers do not need, stores canonical CloudEvents, and
 delivers those events to authorized services such as Augur.
 
-**Documentation:** [GitHub Pages](https://tinodo.github.io/herald/)
+**Documentation:** [GitHub Pages](https://tinodo.github.io/herald/) —
+[how it works](https://tinodo.github.io/herald/architecture.html),
+[consume the feed](https://tinodo.github.io/herald/consumers.html) and
+[operate it](https://tinodo.github.io/herald/operate.html).
 
 **Runtime:** three .NET Azure Function workers provide Event Grid intake,
 canonicalization, private archive, scoped replay, and Augur fan-out. A fourth
@@ -39,64 +42,39 @@ development deployment uses managed identities and private data endpoints.
 Two read-only views ship with the runtime. Neither can send, replay or change
 anything, and neither shows data that belongs to a consumer.
 
-**Operator console.** One web page, hosted as its own Function app with its
-own managed identity. Only the people you list can sign in, through Microsoft
-Entra ID. It refreshes every 30 seconds and shows:
+- **Operator console.** One web page, its own Function app with its own managed
+  identity; only the people you list can sign in through Microsoft Entra ID. It
+  opens with one sentence on whether Herald is working, then shows the last 24
+  hours of archived events, the depth of the pipeline queues and their
+  failed-message queues, the newest archived events and the consumer registry,
+  refreshed every 30 seconds.
+- **Azure Monitor workbook.** *Herald operations*, with tabs for the overview,
+  the changes Herald refused and why, faults, and the platform (Event Grid
+  metrics and the Function App inventory). It reads only Herald's own
+  Application Insights.
 
-- the depth of the `raw-events`, `herald-ingest` and `herald-canonical` queues
-  and of their failed-message queues;
-- the newest archived events: resource, change and time;
-- the consumer registry: who is registered, the destination type and name, a
-  scope summary, and whether the review is still current. Entries authorize
-  scoped replay; live delivery is configured in the Archive worker and is not
-  filtered by them.
-
-**Azure Monitor workbook.** *Herald operations*, in the deployment resource
-group (also under **Monitor → Workbooks**). It shows a funnel from Azure
-change to archived event with runs and failures for each stage, throughput
-over time, why events are rejected, failed runs, exceptions, messages moved to
-failed queues, Event Grid delivery metrics and the Function App inventory. It
-reads only Herald's own Application Insights. A change that Herald refuses on
-purpose is logged as the warning *Rejected Event Grid input*, with the reason,
-the operation and the shape of the resource ID (never a name), and is counted
-under *Why events are rejected*; it is answered as received, so it is not a
-failed run and Azure does not send it again. *Failed* means a fault.
+A change that Herald refuses on purpose is logged as the warning *Rejected
+Event Grid input*, with the reason, the operation and the shape of the resource
+ID (never a name). It is counted, not treated as a failed run, and answered as
+received, so Azure does not send it again. *Failed* means a fault.
 
 The templates and the owner script that turn both on belong to the deployment
 definition, which also decides who may sign in; they are not part of this
-repository.
+repository. The [Operate page](https://tinodo.github.io/herald/operate.html)
+explains what each number means, what to do when one looks wrong, and which
+Azure views to open. The runtime storage accounts disable public network
+access: browse queue and blob data only from a host that can reach their private
+endpoints.
 
-To go deeper, use the standard Azure views:
+## Build and verify
 
-1. Open the deployment resource group in the Azure portal and locate the
-   Herald Function App workers and Application Insights resource.
-2. Filter to **Function App** resources to see the `FeedController`,
-   `Sanitizer`, and `Archive` workers and the operator console. Each app
-   provides **Functions**, **Monitor**, and **Log stream**.
-3. Open the Herald Application Insights resource for **Live metrics**,
-   **Failures**, and **Logs**. This query summarizes worker invocations:
-
-   ```kusto
-   requests
-   | where timestamp > ago(24h)
-   | summarize invocations = count(), failures = countif(success == false)
-       by cloud_RoleName, operation_Name
-   | order by failures desc, invocations desc
-   ```
-
-4. Open the Event Grid system topic and check **Published Events**, **Matched
-   Events**, **Delivery Succeeded Events**, **Delivery Failed Events**,
-   **Dropped Events**, and **Dead Lettered Events**.
-5. Open the Herald Storage account. The `raw-events`, `herald-ingest`, and
-   `herald-canonical` queues show pipeline backlog, while the
-   `herald-archive` container holds canonical output. Archive fan-out lands in
-   the `herald-events` queue in the Augur Storage account.
-6. Open **GitHub Actions** in `tinodo/herald` to check the `validate` run and
-   the `docs` build and Pages deployment for the current `main` commit.
-
-The runtime Storage accounts disable public network access. Browse queue and
-Blob data only from an authorized host or network path that can reach their
-private endpoints.
+```text
+dotnet restore Herald.slnx --locked-mode
+dotnet build Herald.slnx -c Release --no-restore
+dotnet test Herald.slnx -c Release --no-build
+python contracts/feed/verify_bundle.py
+python -B tools/hygiene/check.py --verify-only
+```
 
 **Licence:** [MIT](LICENSE).
 
